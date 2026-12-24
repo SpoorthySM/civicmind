@@ -42,7 +42,10 @@
   #detail .muted { color:var(--muted); }
   .bar { display:grid; grid-template-columns:110px 1fr 46px; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
   .bar .track { height:8px; background:#eef0f3; border-radius:4px; overflow:hidden; } .bar .fill { height:100%; background:var(--ink); }
-  .proj { border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:8px 0; font-size:13px; }
+  .proj { border:1px solid var(--line); border-left-width:5px; border-radius:8px; padding:8px 10px; margin:8px 0; font-size:13px; }
+  .proj.a { border-left-color:#1864ab; } .proj.b { border-left-color:#087f5b; }
+  .maphint { font-size:12px; color:var(--muted); margin:4px 0 14px; }
+  .maphint i { display:inline-block; width:16px; height:4px; vertical-align:middle; margin:0 4px 0 8px; }
   .decision { font-size:13px; padding:6px 0; border-top:1px dashed var(--line); }
   .actions { display:flex; gap:8px; margin-top:12px; }
   .legend { position:absolute; right:10px; bottom:22px; z-index:500; background:#fff; padding:8px 10px; border-radius:8px; border:1px solid var(--line); font-size:12px; }
@@ -94,7 +97,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 // The access token is kept in memory only: closing or reloading the page signs you out.
-let token = null, me = null, map = null, layer = null, items = [], selected = null;
+let token = null, me = null, map = null, tiles = null, layer = null, highlight = null, items = [], selected = null;
+const ROUTE_A = '#1864ab', ROUTE_B = '#087f5b';
 const COLORS = { joint_execution: '#e8590c', sequence_utility_first: '#7048e8', moratorium_violation: '#c92a2a' };
 const LABELS = { joint_execution: 'Dig once together', sequence_utility_first: 'Swap order', moratorium_violation: 'Moratorium' };
 const $ = id => document.getElementById(id);
@@ -149,7 +153,7 @@ $('runBtn').onclick = async () => {
 function initMap() {
   if (map) return;
   map = L.map('map', { preferCanvas: true }).setView([17.4126, 78.4482], 14);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
 }
 
@@ -170,6 +174,8 @@ async function load() {
     const geo = await api('/coordination/recommendations/map?' + query());
     const shown = new Set(items.map(i => i.id));
     if (layer) layer.remove();
+    if (highlight) { highlight.remove(); highlight = null; }
+    if (tiles) tiles.setOpacity(1);
     layer = L.geoJSON(geo, {
       filter: f => shown.has(f.properties.id),
       style: f => ({ color: COLORS[f.properties.kind], weight: 3 + f.properties.score / 25, opacity: .85 }),
@@ -189,10 +195,30 @@ function renderCards() {
   }
 }
 
+function showOnMap(r) {
+  if (highlight) highlight.remove();
+  if (layer) layer.setStyle(f => ({ opacity: f.properties.id === r.id ? 0 : .12 }));   // fade the others
+  if (tiles) tiles.setOpacity(.6);                                                     // and the street map
+  const g = r.geometry || {};
+  highlight = L.featureGroup();
+  // each line gets a white outline underneath so it stands out from the map
+  const add = (geom, color, weight) => {
+    if (!geom) return;
+    L.geoJSON(geom, { style: { color: '#fff', weight: weight + 4, opacity: .95, lineCap: 'round' } }).addTo(highlight);
+    L.geoJSON(geom, { style: { color, weight, opacity: 1, lineCap: 'round' } }).addTo(highlight);
+  };
+  add(g.project_a, ROUTE_A, 6);
+  add(g.project_b, ROUTE_B, 6);
+  add(g.shared, COLORS[r.kind], 11);
+  highlight.addTo(map);
+  if (highlight.getLayers().length) map.fitBounds(highlight.getBounds(), { padding: [40, 40], maxZoom: 17 });
+}
+
 async function select(id) {
   selected = id; renderCards();
   let r;
   try { r = await api('/coordination/recommendations/' + id); } catch (err) { $('detail').textContent = err.message; return; }
+  showOnMap(r);
   const d = $('detail'); d.replaceChildren();
   d.append(el('div', { class: 'top', style: 'display:flex;gap:8px;align-items:center' },
     el('span', { class: 'tag ' + r.kind }, LABELS[r.kind]), el('span', { class: 'st' }, r.status),
@@ -212,10 +238,15 @@ async function select(id) {
   }
 
   d.append(el('h3', {}, 'Projects'));
-  for (const p of [r.project_a, r.project_b].filter(Boolean)) {
-    d.append(el('div', { class: 'proj' }, el('strong', {}, `${p.department} · ${p.reference}`), el('br'),
+  [[r.project_a, 'a'], [r.project_b, 'b']].filter(([p]) => p).forEach(([p, cls]) => {
+    d.append(el('div', { class: 'proj ' + cls }, el('strong', {}, `${p.department} · ${p.reference}`), el('br'),
       p.title, el('br'), el('span', { class: 'muted' }, `${p.planned_start} → ${p.planned_end}`)));
-  }
+  });
+  d.append(el('p', { class: 'maphint' }, 'On the map:',
+    el('i', { style: `background:${ROUTE_A}` }), r.project_a.department,
+    r.project_b ? el('i', { style: `background:${ROUTE_B}` }) : null, r.project_b ? r.project_b.department : null,
+    el('i', { style: `background:${COLORS[r.kind]};height:7px` }),
+    r.kind === 'moratorium_violation' ? 'recently relaid road' : 'shared road'));
 
   d.append(el('h3', {}, 'Decisions'));
   d.append(el('p', { class: 'muted', style: 'margin:0 0 4px' }, `Needed from: ${r.required_departments.join(', ')}`));

@@ -162,7 +162,8 @@ def list_recommendations(
     if kind:
         q = q.where(Recommendation.kind == kind)
     total = db.scalar(select(func.count()).select_from(q.subquery()))
-    recs = db.scalars(q.order_by(Recommendation.score.desc(), Recommendation.id).limit(limit).offset(offset)).all()
+    recs = db.scalars(q.order_by(Recommendation.score.desc(), Recommendation.shared_length_m.desc(),
+                                 Recommendation.id).limit(limit).offset(offset)).all()
     codes = dict(db.execute(select(Department.id, Department.code)).all())
     return {"run_id": run_id, "total": total, "items": [_rec_out(db, r, codes) for r in recs]}
 
@@ -196,12 +197,35 @@ def recommendations_map(db: Session = Depends(get_db), user: User = Depends(staf
          "properties": {"id": r[0], "kind": r[1], "status": r[2], "score": r[3]}} for r in rows]}
 
 
+def _geometry(db: Session, rec: Recommendation) -> dict:
+    """GeoJSON for the map: each project's matched route and the stretch the recommendation is about."""
+    import json
+
+    from sqlalchemy import text
+
+    def route(project_id: int | None):
+        if project_id is None:
+            return None
+        g = db.scalar(text(
+            "SELECT ST_AsGeoJSON(ST_Collect(s.geom), 6) FROM project_segments ps "
+            "JOIN road_segments s ON s.id = ps.segment_id WHERE ps.project_id = :pid"), {"pid": project_id})
+        return json.loads(g) if g else None
+
+    shared = db.scalar(text(
+        "SELECT ST_AsGeoJSON(ST_Collect(geom), 6) FROM road_segments WHERE id = ANY(:ids)"),
+        {"ids": [int(x) for x in rec.shared_segment_ids]})
+    return {"project_a": route(rec.project_a_id), "project_b": route(rec.project_b_id),
+            "shared": json.loads(shared) if shared else None}
+
+
 @router.get("/recommendations/{rec_id}")
 def get_recommendation(rec_id: int, db: Session = Depends(get_db), user: User = Depends(staff)) -> dict:
     rec = db.scalar(_load(db).where(Recommendation.id == rec_id, _visible(user)))
     if rec is None:
         raise HTTPException(status_code=404, detail="Recommendation not found")
-    return _rec_out(db, rec, dict(db.execute(select(Department.id, Department.code)).all()))
+    out = _rec_out(db, rec, dict(db.execute(select(Department.id, Department.code)).all()))
+    out["geometry"] = _geometry(db, rec)
+    return out
 
 
 @router.post("/recommendations/{rec_id}/decisions")

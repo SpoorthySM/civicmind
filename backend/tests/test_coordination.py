@@ -49,10 +49,14 @@ def test_noisy_line_stays_near_the_route_and_is_reproducible():
 
 
 def test_score_pair_is_explainable():
-    score, parts = score_pair(shared_m=400, gap=0, both_excavate=True, p=EngineParams())
+    score, parts = score_pair(shared_m=1000, gap=0, both_excavate=True, p=EngineParams())
     assert score == 100.0
-    score, parts = score_pair(shared_m=100, gap=15, both_excavate=False, p=EngineParams())
+    score, parts = score_pair(shared_m=250, gap=15, both_excavate=False, p=EngineParams())
     assert parts["shared_road"]["value"] == 0.5 and parts["timing"]["value"] == 0.5
+    # longer overlaps keep ranking higher instead of all tying at the top
+    s400, _ = score_pair(shared_m=400, gap=0, both_excavate=True, p=EngineParams())
+    s800, _ = score_pair(shared_m=800, gap=0, both_excavate=True, p=EngineParams())
+    assert s400 < s800 < 100
     assert score == pytest.approx(sum(v["points"] for v in parts.values()), abs=0.2)
 
 
@@ -229,6 +233,11 @@ def test_run_endpoint_map_and_console(scenario, client, make_user, token_for):
 
     geo = client.get("/coordination/recommendations/map", params={"scenario_id": SID}, headers=auth(admin)).json()
     assert geo["features"] and geo["features"][0]["geometry"]["type"] == "MultiLineString"
+
+    rec_id = geo["features"][0]["properties"]["id"]
+    detail = client.get(f"/coordination/recommendations/{rec_id}", headers=auth(admin)).json()
+    assert detail["geometry"]["shared"]["type"] == "MultiLineString"
+    assert detail["geometry"]["project_a"] is not None
 
     page = client.get("/console")
     assert page.status_code == 200 and "Coordination console" in page.text

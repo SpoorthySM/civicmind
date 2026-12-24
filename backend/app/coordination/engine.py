@@ -8,7 +8,8 @@ One run does four things, and every result can be explained line by line:
    ``min_shared_m`` metres of road, that both open the road surface, and whose planned
    dates are within ``window_days`` of each other.
 3. **Score** each pair from 0 to 100 as a weighted sum of three parts, each 0 to 1:
-     - shared road   = shared length / ``full_credit_shared_m`` (capped at 1)
+     - shared road   = sqrt(shared length / ``full_credit_shared_m``), capped at 1: the first
+                       hundred metres count most, but longer overlaps keep ranking higher
      - timing        = 1 - gap / window (1 when the dates overlap)
      - compatibility = 1.0 if both excavate, 0.9 for an excavation plus resurfacing
    and say what to do: dig once together (``joint_execution``), or, when a road is
@@ -22,6 +23,7 @@ The engine never reads the scenario's answer key, and it decides only what to
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
@@ -62,7 +64,7 @@ class EngineParams:
     window_days: int = 30
     moratorium_months: int = 12
     min_shared_m: float = 50.0          # less shared road than this is not worth coordinating
-    full_credit_shared_m: float = 200.0
+    full_credit_shared_m: float = 1000.0
     weight_shared: float = 0.45
     weight_timing: float = 0.35
     weight_compat: float = 0.20
@@ -104,7 +106,7 @@ def gap_days(a: _P, b: _P) -> int:
 
 def score_pair(shared_m: float, gap: int, both_excavate: bool, p: EngineParams) -> tuple[float, dict]:
     parts = {
-        "shared_road": round(min(1.0, shared_m / p.full_credit_shared_m), 3),
+        "shared_road": round(min(1.0, math.sqrt(max(0.0, shared_m) / p.full_credit_shared_m)), 3),
         "timing": round(1.0 - gap / p.window_days, 3) if p.window_days else 1.0,
         "compatibility": 1.0 if both_excavate else 0.9,
     }
