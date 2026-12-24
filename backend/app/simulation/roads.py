@@ -126,3 +126,91 @@ def load_segments(db: Session, rows: list[SegmentRow], replace: bool = False, ba
 
 def segment_count(db: Session) -> int:
     return db.scalar(select(func.count(RoadSegment.id))) or 0
+
+
+def demo_complex_graph(rows: int = 30, cols: int = 30, spacing_m: float = 180.0,
+                       origin: tuple[float, float] = (17.3600, 78.5000), seed: int = 7) -> nx.MultiDiGraph:
+    """A harder offline network that copies what real Hyderabad roads look like in OpenStreetMap:
+
+    * **divided roads**: every fourth avenue is two one-way carriageways 14 m apart, joined at each
+      junction by a 14 m median crossing (a tiny segment);
+    * **service roads** running 18 m beside some main roads, joined by short links;
+    * **tiny pieces**: about a third of residential streets are split 10-25 m from one end, as OSM
+      splits ways where tags change.
+
+    Snapping that works on the simple grid but fails here would fail on real roads too.
+    """
+    import random as _random
+
+    rng = _random.Random(seed)
+    lat0, lon0 = origin
+    m_lat = math.degrees(1 / EARTH_RADIUS_M)
+    m_lon = math.degrees(1 / (EARTH_RADIUS_M * math.cos(math.radians(lat0))))
+    g = nx.MultiDiGraph(crs="EPSG:4326", name="demo_complex")
+    ids: dict[tuple, int] = {}
+
+    def node(key: tuple, x: float, y: float) -> int:
+        if key not in ids:
+            ids[key] = 9_100_000_000 + len(ids)
+            g.add_node(ids[key], x=lon0 + x * m_lon, y=lat0 + y * m_lat)
+        return ids[key]
+
+    def xy(n: int) -> tuple[float, float]:
+        d = g.nodes[n]
+        return (d["x"] - lon0) / m_lon, (d["y"] - lat0) / m_lat
+
+    def edge(a: int, b: int, name: str | None, highway: str, split: bool = False) -> None:
+        (xa, ya), (xb, yb) = xy(a), xy(b)
+        length = math.hypot(xb - xa, yb - ya)
+        if split and length > 80:
+            cut = rng.uniform(10, 25)
+            t = cut / length if rng.random() < 0.5 else 1 - cut / length
+            mid = node(("split", a, b), xa + t * (xb - xa), ya + t * (yb - ya))
+            edge(a, mid, name, highway)
+            edge(mid, b, name, highway)
+            return
+        attrs = dict(length=length, name=name, highway=highway)
+        g.add_edge(a, b, 0, **attrs)
+        g.add_edge(b, a, 0, **attrs)
+
+    def is_avenue(c: int) -> bool:
+        return c % 4 == 0
+
+    s, half = spacing_m, 7.0
+    for r in range(rows):
+        for c in range(cols):
+            if is_avenue(c):
+                w = node((r, c, "W"), c * s - half, r * s)
+                e = node((r, c, "E"), c * s + half, r * s)
+                edge(w, e, f"Demo Road No. {r + 1}", "primary_link")          # median crossing: 14 m
+            else:
+                node((r, c), c * s, r * s)
+
+    def west(r: int, c: int) -> int:
+        return ids[(r, c, "W")] if is_avenue(c) else ids[(r, c)]
+
+    def east(r: int, c: int) -> int:
+        return ids[(r, c, "E")] if is_avenue(c) else ids[(r, c)]
+
+    for r in range(rows):
+        for c in range(cols):
+            if r + 1 < rows:  # north-south
+                if is_avenue(c):
+                    for side in ("W", "E"):
+                        edge(ids[(r, c, side)], ids[(r + 1, c, side)], f"Demo Avenue {c + 1}", "primary")
+                else:
+                    edge(ids[(r, c)], ids[(r + 1, c)], f"Demo Street {c + 1}", "residential", split=rng.random() < 0.33)
+            if c + 1 < cols:  # east-west
+                main = r % 4 == 0
+                name = f"Demo Road No. {r + 1}"
+                a, b = east(r, c), west(r, c + 1)
+                edge(a, b, name, "secondary" if main else "residential", split=not main and rng.random() < 0.33)
+                if main and not is_avenue(c) and not is_avenue(c + 1) and rng.random() < 0.5:
+                    # service road 18 m north, joined to the main road by short links at both ends
+                    (xa, ya), (xb, yb) = xy(a), xy(b)
+                    sa = node(("svc", r, c, 0), xa + 20, ya + 18)
+                    sb = node(("svc", r, c, 1), xb - 20, yb + 18)
+                    edge(sa, sb, None, "service")
+                    edge(a, sa, None, "service")
+                    edge(sb, b, None, "service")
+    return g

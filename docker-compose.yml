@@ -1,6 +1,7 @@
 services:
   db:
     image: postgis/postgis:16-3.4
+    platform: linux/amd64   # no native Apple-chip image; runs fine under emulation
     environment:
       POSTGRES_USER: civicmind
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civicmind}
@@ -10,9 +11,12 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U civicmind"]
+      # Check over TCP: on first start Postgres runs a temporary socket-only server while it
+      # installs PostGIS, and a socket check would report "ready" too early.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U civicmind -d civicmind"]
       interval: 5s
-      retries: 10
+      retries: 30
+      start_period: 30s
 
   api:
     build: ./backend
@@ -26,6 +30,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    restart: on-failure
 
 volumes:
   pgdata:

@@ -167,6 +167,9 @@ class ProjectSegment(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
     )
     segment_id: Mapped[int] = mapped_column(ForeignKey("road_segments.id"), primary_key=True)
+    coverage: Mapped[float | None] = mapped_column(Float)  # share of the segment the project line follows
+    matched_by: Mapped[str] = mapped_column(String(16), nullable=False, server_default="engine")
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("coordination_runs.id"))
 
     project: Mapped[Project] = relationship(back_populates="segments")
     segment: Mapped[RoadSegment] = relationship()
@@ -208,3 +211,79 @@ class AuditLog(Base):
     outcome: Mapped[str] = mapped_column(String(16), nullable=False, server_default="success")
     client_ip: Mapped[str | None] = mapped_column(String(64))
     details: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+
+class RecommendationKind(str, enum.Enum):
+    JOINT_EXECUTION = "joint_execution"              # dig once, together
+    SEQUENCE_UTILITY_FIRST = "sequence_utility_first"  # resurfacing is planned before a cut: swap the order
+    MORATORIUM_VIOLATION = "moratorium_violation"    # a cut on a recently relaid road
+
+
+class RecommendationStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class CoordinationRun(Base):
+    __tablename__ = "coordination_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    scenario_id: Mapped[str | None] = mapped_column(String(64))
+    params: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    counts: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="running")
+
+
+class Recommendation(Base):
+    __tablename__ = "recommendations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("coordination_runs.id"), nullable=False)
+    kind: Mapped[RecommendationKind] = mapped_column(
+        Enum(RecommendationKind, native_enum=False, create_constraint=False, length=32,
+             values_callable=lambda e: [m.value for m in e]), nullable=False)
+    project_a_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    project_b_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    shared_segment_ids: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    shared_length_m: Mapped[float] = mapped_column(Float, nullable=False, server_default="0")
+    gap_days: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[RecommendationStatus] = mapped_column(
+        Enum(RecommendationStatus, native_enum=False, create_constraint=False, length=16,
+             values_callable=lambda e: [m.value for m in e]), nullable=False, server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    project_a: Mapped[Project] = relationship(foreign_keys=[project_a_id])
+    project_b: Mapped[Project | None] = relationship(foreign_keys=[project_b_id])
+    decisions: Mapped[list["RecommendationDecision"]] = relationship(
+        back_populates="recommendation", cascade="all, delete-orphan", order_by="RecommendationDecision.id")
+
+    def departments_involved(self) -> set[int]:
+        ids = {self.project_a.department_id}
+        if self.project_b is not None:
+            ids.add(self.project_b.department_id)
+        return ids
+
+
+class RecommendationDecision(Base):
+    __tablename__ = "recommendation_decisions"
+    __table_args__ = (UniqueConstraint("recommendation_id", "department_id", name="uq_decision_per_department"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recommendation_id: Mapped[int] = mapped_column(
+        ForeignKey("recommendations.id", ondelete="CASCADE"), nullable=False)
+    department_id: Mapped[int] = mapped_column(ForeignKey("departments.id"), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    recommendation: Mapped[Recommendation] = relationship(back_populates="decisions")

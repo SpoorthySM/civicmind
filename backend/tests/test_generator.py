@@ -77,14 +77,16 @@ def test_hard_negatives_really_are_negative(scenario):
             assert n["shared_segment_ids"] and n["gap_days"] == 0
 
 
-def test_ground_truth_matches_brute_force_definition(scenario):
+def test_ground_truth_matches_brute_force_definition(scenario, network):
     """Check every pair of projects against the written definition, independently of the generator."""
     w = scenario.config.window_days
+    lengths = {s.id: s.length_m for s in network}
     expected = set()
     for a, b in combinations(scenario.projects, 2):
         if a.department == b.department or not (a.disturbs_surface and b.disturbs_surface):
             continue
-        if not set(a.segment_ids) & set(b.segment_ids):
+        shared = set(a.segment_ids) & set(b.segment_ids)
+        if sum(lengths[s] for s in shared) < scenario.config.min_shared_m:
             continue
         if interval_gap_days(a.planned_start, a.planned_end, b.planned_start, b.planned_end) <= w:
             expected.add(tuple(sorted((a.reference, b.reference))))
@@ -104,3 +106,21 @@ def test_moratorium_violations_are_inside_the_window(scenario):
 def test_too_small_network_is_refused():
     with pytest.raises(ValueError):
         ScenarioGenerator([Segment(id=1, u=1, v=2, length_m=100)], ScenarioConfig())
+
+
+def test_routes_are_continuous_drives(scenario, network):
+    """Each route must be one stroke: consecutive segments share a junction, and no junction repeats."""
+    by_id = {s.id: s for s in network}
+    for p in scenario.projects:
+        segs = [by_id[s] for s in p.segment_ids]
+        nodes = []
+        for a, b in zip(segs, segs[1:]):
+            shared = {a.u, a.v} & {b.u, b.v}
+            assert shared, f"{p.reference}: segments {a.id} and {b.id} are not connected"
+            nodes.append(next(iter(shared)))
+        assert len(nodes) == len(set(nodes)), f"{p.reference} passes a junction twice or branches back"
+
+
+def test_planted_pairs_share_at_least_the_minimum(scenario):
+    for o in scenario.opportunities:
+        assert o["shared_length_m"] >= scenario.config.min_shared_m

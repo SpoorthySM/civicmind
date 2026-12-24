@@ -85,6 +85,7 @@ class Segment:
     length_m: float
     name: str | None = None
     last_relaid_on: date | None = None
+    coords: tuple[tuple[float, float], ...] | None = None   # (lon, lat) points, needed for noisy lines
 
 
 @dataclass
@@ -95,12 +96,15 @@ class ScenarioConfig:
     horizon_start: date = date(2027, 1, 1)
     horizon_days: int = 180
     window_days: int = 30
+    min_shared_m: float = 50.0          # pairs sharing less road than this are not opportunities
     moratorium_months: int = 12
     planted_fraction: float = 0.20      # share of projects created as a planted opportunity partner
     hard_negative_fraction: float = 0.15
     moratorium_fraction: float = 0.04
     min_route_m: float = 300.0
     max_route_m: float = 2000.0
+    line_noise_m: float = 5.0           # how far a submitted line wanders off the road (std. dev.)
+    line_spacing_m: float = 25.0        # distance between points of a submitted line
 
 
 @dataclass
@@ -115,6 +119,7 @@ class SyntheticProject:
     title: str
     kind: str                     # background | planted | hard_negative_* | moratorium
     anchor: str | None = None     # reference of the project it was planted against
+    submitted_line: list[tuple[float, float]] = field(default_factory=list)  # what the engine sees
 
     @property
     def disturbs_surface(self) -> bool:
@@ -145,8 +150,8 @@ class Scenario:
             "scenario_id": self.config.scenario_id,
             "definition": (
                 "A coordination opportunity is a pair of projects from different departments that both "
-                "disturb the road surface, share at least one road segment, and are planned at most "
-                f"{self.config.window_days} days apart (0 if overlapping)."
+                f"disturb the road surface, share at least {self.config.min_shared_m:g} m of road, and are "
+                f"planned at most {self.config.window_days} days apart (0 if overlapping)."
             ),
             "config": cfg,
             "counts": {
@@ -165,6 +170,10 @@ class Scenario:
             "hard_negatives": self.hard_negatives,
             "moratorium_violations": self.moratorium_violations,
             "relaid_segments": {str(k): v.isoformat() for k, v in sorted(self.relaid.items())},
+            # the true road segments of every project: the engine never sees these
+            "projects": {p.reference: {"kind": p.kind, "department": p.department, "work_type": p.work_type,
+                                       "segment_ids": p.segment_ids}
+                         for p in self.projects},
         }
 
 
@@ -191,38 +200,63 @@ def add_months(d: date, months: int) -> date:
 
 
 class _Network:
-    """Segment adjacency (segments that share a junction)."""
+    """Segment adjacency, and routes that a vehicle could actually drive."""
 
     def __init__(self, segments: list[Segment]):
         self.by_id = {s.id: s for s in segments}
-        by_node: dict[int, list[int]] = defaultdict(list)
+        self.by_node: dict[int, list[int]] = defaultdict(list)
         for s in segments:
-            by_node[s.u].append(s.id)
-            by_node[s.v].append(s.id)
+            self.by_node[s.u].append(s.id)
+            if s.v != s.u:
+                self.by_node[s.v].append(s.id)
         self.neighbours: dict[int, list[int]] = {
-            s.id: sorted({n for node in (s.u, s.v) for n in by_node[node] if n != s.id}) for s in segments
+            s.id: sorted({n for node in (s.u, s.v) for n in self.by_node[node] if n != s.id}) for s in segments
         }
         self.ids = sorted(self.by_id)
 
+    def _other_end(self, seg: int, node: int) -> int:
+        s = self.by_id[seg]
+        return s.v if s.u == node else s.u
+
+    def _chain_ends(self, path: list[int], rng: random.Random) -> tuple[int, int]:
+        """(tail node, head node) of a connected chain of segments."""
+        first, last = self.by_id[path[0]], self.by_id[path[-1]]
+        if len(path) == 1:
+            return (first.u, first.v) if rng.random() < 0.5 else (first.v, first.u)
+        second, before_last = self.by_id[path[1]], self.by_id[path[-2]]
+        tail = first.u if first.u not in (second.u, second.v) else first.v
+        head = last.u if last.u not in (before_last.u, before_last.v) else last.v
+        return tail, head
+
     def walk(self, rng: random.Random, start: int, target_m: float,
              avoid: set[int] | frozenset[int] = frozenset(), initial: list[int] | None = None) -> list[int]:
-        """A simple path along connected segments, roughly ``target_m`` long."""
+        """A continuous route, roughly ``target_m`` long: each step carries on from the far end of the
+        last segment (never branching back at a junction already passed), so the route is a path a
+        vehicle could drive and a department could draw in one stroke."""
         path = list(initial) if initial else [start]
         seen = set(path)
+        visited_nodes: set[int] = set()
+        for sid in path:
+            visited_nodes.update((self.by_id[sid].u, self.by_id[sid].v))
+        tail, head = self._chain_ends(path, rng)
         length = sum(self.by_id[s].length_m for s in path)
         while length < target_m:
-            frontier = [n for n in self.neighbours[path[-1]] if n not in seen and n not in avoid]
-            if not frontier:
-                # try extending from the other end before giving up
-                frontier = [n for n in self.neighbours[path[0]] if n not in seen and n not in avoid]
+            frontier = [n for n in self.by_node[head] if n not in seen and n not in avoid
+                        and self._other_end(n, head) not in visited_nodes]
+            if frontier:
+                nxt = rng.choice(frontier)
+                path.append(nxt)
+                head = self._other_end(nxt, head)
+            else:  # dead end ahead: try to extend backwards from the start instead
+                frontier = [n for n in self.by_node[tail] if n not in seen and n not in avoid
+                            and self._other_end(n, tail) not in visited_nodes]
                 if not frontier:
                     break
                 nxt = rng.choice(frontier)
                 path.insert(0, nxt)
-            else:
-                nxt = rng.choice(frontier)
-                path.append(nxt)
+                tail = self._other_end(nxt, tail)
             seen.add(nxt)
+            visited_nodes.update((self.by_id[nxt].u, self.by_id[nxt].v))
             length += self.by_id[nxt].length_m
         return path
 
@@ -299,10 +333,19 @@ class ScenarioGenerator:
     def _planted(self) -> None:
         anchor = self.rng.choice(self._surface_anchors())
         dept, work = self._pick_surface_work(exclude_dept=anchor.department)
-        # share a contiguous run of the anchor's route, then carry on along the network
-        run = self.rng.randint(1, max(1, len(anchor.segment_ids) // 2))
-        offset = self.rng.randrange(0, len(anchor.segment_ids) - run + 1)
-        shared = anchor.segment_ids[offset:offset + run]
+        # share a contiguous run of the anchor's route (at least min_shared_m long), then carry on
+        segs = anchor.segment_ids
+        run = self.rng.randint(1, max(1, len(segs) // 2))
+        offset = self.rng.randrange(0, len(segs) - run + 1)
+        while sum(self.net.by_id[x].length_m for x in segs[offset:offset + run]) < self.cfg.min_shared_m:
+            if offset + run < len(segs):
+                run += 1
+            elif offset > 0:
+                offset -= 1
+                run += 1
+            else:
+                break
+        shared = segs[offset:offset + run]
         path = self.net.walk(self.rng, shared[-1], self._route_length(), initial=shared)
         w = self.cfg.window_days
         start = anchor.planned_start + timedelta(days=self.rng.randint(-w, w))
@@ -378,6 +421,8 @@ class ScenarioGenerator:
             if gap > cfg.window_days:
                 continue
             shared = sorted(set(pa.segment_ids) & set(pb.segment_ids))
+            if sum(self.net.by_id[s].length_m for s in shared) < cfg.min_shared_m:
+                continue
             opportunities.append({
                 "project_a": a, "project_b": b,
                 "departments": [pa.department, pb.department],
@@ -421,6 +466,22 @@ class ScenarioGenerator:
                     })
         return opportunities, hard_negatives, violations
 
+    # -- what departments submit
+
+    def _draw_submitted_lines(self) -> None:
+        """Give each project the noisy line a department would draw. A separate random stream is used,
+        so changing the noise settings never changes which projects are generated."""
+        from app.simulation.noise import chain_segments, noisy_line
+
+        rng = random.Random(self.cfg.seed + 1_000_003)
+        for p in self.projects:
+            parts = [self.net.by_id[s].coords for s in p.segment_ids]
+            if any(c is None for c in parts):
+                continue  # network loaded without geometry (pure unit tests)
+            route = chain_segments([list(c) for c in parts])
+            p.submitted_line = noisy_line(route, rng, sigma_m=self.cfg.line_noise_m,
+                                          spacing_m=self.cfg.line_spacing_m)
+
     # -- entry point
 
     def generate(self) -> Scenario:
@@ -443,6 +504,7 @@ class ScenarioGenerator:
         self._old_relaid_roads(count=max(5, n_moratorium * 2))
 
         opportunities, hard_negatives, violations = self._label()
+        self._draw_submitted_lines()
         return Scenario(config=cfg, projects=self.projects, relaid=self.relaid,
                         network_segments=len(self.net.ids),
                         opportunities=opportunities, hard_negatives=hard_negatives,

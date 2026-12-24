@@ -18,7 +18,13 @@ import argparse
 import sys
 
 from app.db import session_factory
-from app.simulation.roads import demo_grid_graph, graph_to_segment_rows, load_segments, segment_count
+from app.simulation.roads import (
+    demo_complex_graph,
+    demo_grid_graph,
+    graph_to_segment_rows,
+    load_segments,
+    segment_count,
+)
 
 
 def _osm_graph(args):
@@ -46,6 +52,8 @@ def main() -> int:
     source.add_argument("--place", help="Place name for an OSM download")
     source.add_argument("--graphml", help="Load a saved OSMnx GraphML file")
     source.add_argument("--demo", action="store_true", help="Offline demo grid over Banjara Hills")
+    source.add_argument("--demo-complex", action="store_true",
+                        help="Offline harder network: divided roads, service roads, tiny pieces")
     parser.add_argument("--dist", type=int, default=3000, help="Radius in metres for --point (default 3000)")
     parser.add_argument("--save-graphml", help="Also save the downloaded graph to this file")
     parser.add_argument("--replace", action="store_true",
@@ -54,6 +62,8 @@ def main() -> int:
 
     if args.demo:
         graph, source_label = demo_grid_graph(), "demo"
+    elif args.demo_complex:
+        graph, source_label = demo_complex_graph(), "demo_complex"
     else:
         graph, source_label = _osm_graph(args), "osm"
 

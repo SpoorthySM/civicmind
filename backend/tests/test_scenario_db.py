@@ -31,7 +31,7 @@ def test_roads_load_once_with_valid_geometry(db, loaded_roads):
     assert 0.97 < ratio < 1.03
 
 
-def test_scenario_saved_with_segments_geometry_and_audit(db, loaded_roads):
+def test_scenario_saved_with_noisy_lines_only(db, loaded_roads):
     scenario = ScenarioGenerator(load_network(db), ScenarioConfig(scenario_id="T001", n_projects=120, seed=3)).generate()
     assert save_scenario(db, scenario) == 120
 
@@ -39,15 +39,17 @@ def test_scenario_saved_with_segments_geometry_and_audit(db, loaded_roads):
     links = db.scalar(select(func.count()).select_from(ProjectSegment).join(Project)
                       .where(Project.scenario_id == "T001"))
     assert projects == 120
-    assert links == sum(len(p.segment_ids) for p in scenario.projects)
+    assert links == 0  # the true segments are in the answer key only; the engine must find them
     assert db.scalar(text("SELECT count(*) FROM projects WHERE scenario_id='T001' AND geom IS NULL")) == 0
 
-    # a planted pair really shares road in PostGIS, not just in the generator's bookkeeping
-    o = next(o for o in scenario.opportunities if o["planted"])
-    touches = db.scalar(text(
-        "SELECT ST_Intersects(a.geom, b.geom) FROM projects a, projects b "
-        "WHERE a.reference = :a AND b.reference = :b"), {"a": o["project_a"], "b": o["project_b"]})
-    assert touches is True
+    # each submitted line stays close to its true route (noise of a few metres)
+    p = scenario.projects[0]
+    far = db.scalar(text(
+        "SELECT max(ST_Distance(dp.geom::geography, r.route::geography)) FROM projects pr, "
+        "LATERAL ST_DumpPoints(pr.geom) dp, "
+        "(SELECT ST_Collect(geom) AS route FROM road_segments WHERE id = ANY(:ids)) r "
+        "WHERE pr.reference = :ref"), {"ids": p.segment_ids, "ref": p.reference})
+    assert far < 30
 
     assert db.scalar(select(AuditLog.id).where(AuditLog.action == "scenario.generate",
                                                AuditLog.entity_id == "T001")) is not None

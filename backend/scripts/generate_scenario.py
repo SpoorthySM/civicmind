@@ -26,6 +26,11 @@ def main() -> int:
     parser.add_argument("--start", type=date.fromisoformat, default=date(2027, 1, 1), help="Horizon start date")
     parser.add_argument("--days", type=int, default=180, help="Horizon length in days")
     parser.add_argument("--window", type=int, default=30, help="Coordination window in days")
+    parser.add_argument("--min-shared", type=float, default=50.0,
+                        help="Least shared road (m) for a pair to count as an opportunity (default 50)")
+    parser.add_argument("--source", help="Use only this loaded network: osm, demo or demo_complex")
+    parser.add_argument("--noise", type=float, default=5.0,
+                        help="How far submitted lines wander off the road, in metres (std. dev., default 5)")
     parser.add_argument("--out", type=Path, default=Path("data/scenarios"))
     parser.add_argument("--replace", action="store_true", help="Overwrite an existing scenario with this id")
     args = parser.parse_args()
@@ -33,11 +38,11 @@ def main() -> int:
     cfg = ScenarioConfig(
         scenario_id=args.scenario_id, seed=args.seed, n_projects=args.projects,
         horizon_start=args.start, horizon_days=args.days, window_days=args.window,
-        moratorium_months=get_settings().road_moratorium_months,
+        moratorium_months=get_settings().road_moratorium_months, line_noise_m=args.noise, min_shared_m=args.min_shared,
     )
     db = session_factory()()
     try:
-        network = load_network(db)
+        network = load_network(db, source=args.source)
         print(f"Road network: {len(network)} segments")
         scenario = ScenarioGenerator(network, cfg).generate()
         written = save_scenario(db, scenario, replace=args.replace)
