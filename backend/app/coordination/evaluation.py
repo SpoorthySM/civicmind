@@ -18,10 +18,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session, aliased
 
-from app.models import Project, ProjectSegment, Recommendation, RecommendationKind
+from app.models import Project, ProjectSegment, Recommendation, RecommendationKind, RecommendationStatus
 
 
 def _prf(tp: int, fp: int, fn: int) -> dict:
@@ -84,7 +84,11 @@ def evaluate_run(db: Session, run_id: int, truth: dict, examples: int = 10,
                Recommendation.shared_length_m)
         .join(pa, pa.id == Recommendation.project_a_id)
         .outerjoin(pb, pb.id == Recommendation.project_b_id)
-        .where(Recommendation.run_id == run_id)).all()
+        .where(or_(Recommendation.run_id == run_id,
+                   # decisions taken earlier still count as this engine's recommendations: later runs
+                   # deliberately do not raise decided items again
+                   (Recommendation.status.in_((RecommendationStatus.APPROVED, RecommendationStatus.REJECTED))
+                    & pa.scenario_id.__eq__(sid))))).all()
 
     pair_scores: dict[tuple[str, str], float] = {}
     pair_info: dict[tuple[str, str], dict] = {}

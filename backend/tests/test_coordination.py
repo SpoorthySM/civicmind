@@ -132,6 +132,11 @@ def test_rerun_supersedes_pending_but_keeps_decided(db, scenario, run, client, m
     second = CoordinationEngine(db).run(SID)
     db.expire_all()
     assert db.get(Recommendation, rec.id).status == RecommendationStatus.REJECTED
+    # the decided pair is not raised again for review
+    again = db.scalar(select(func.count(Recommendation.id)).where(
+        Recommendation.run_id == second.id, Recommendation.project_a_id == rec.project_a_id,
+        Recommendation.project_b_id == rec.project_b_id, Recommendation.kind == rec.kind))
+    assert again == 0
     still_pending_old = db.scalar(select(func.count(Recommendation.id)).where(
         Recommendation.run_id == run.id, Recommendation.status == RecommendationStatus.PENDING))
     assert still_pending_old == 0
@@ -238,6 +243,11 @@ def test_run_endpoint_map_and_console(scenario, client, make_user, token_for):
     detail = client.get(f"/coordination/recommendations/{rec_id}", headers=auth(admin)).json()
     assert detail["geometry"]["shared"]["type"] == "MultiLineString"
     assert detail["geometry"]["project_a"] is not None
+
+    assert detail["geometry"]["label_a"] and len(detail["geometry"]["label_a"]) == 2
+
+    summ = client.get("/coordination/summary", params={"scenario_id": SID}, headers=auth(admin)).json()
+    assert summ["pending"] > 0 and summ["latest_run_id"] is not None
 
     page = client.get("/console")
     assert page.status_code == 200 and "Coordination console" in page.text

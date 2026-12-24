@@ -185,6 +185,15 @@ class CoordinationEngine:
                        Recommendation.project_a_id.in_(ids))
                 .values(status=RecommendationStatus.SUPERSEDED)).rowcount or 0
 
+        # Decisions stick: a pair (or a moratorium flag) that a department already approved or
+        # rejected is not raised again by later runs.
+        decided = set()
+        if ids:
+            decided = {tuple(r) for r in self.db.execute(
+                select(Recommendation.kind, Recommendation.project_a_id, Recommendation.project_b_id)
+                .where(Recommendation.status.in_((RecommendationStatus.APPROVED, RecommendationStatus.REJECTED)),
+                       Recommendation.project_a_id.in_(ids))).all()}
+
         # 2 + 3. pairs
         by_segment: dict[int, list[int]] = defaultdict(list)
         for pid, ss in segs_of.items():
@@ -212,6 +221,8 @@ class CoordinationEngine:
             both_excavate = a.excavates and b.excavates
             score, breakdown = score_pair(shared_m, gap, both_excavate, self.p)
             kind, advice = self._advice(a, b)
+            if (kind, a_id, b_id) in decided:
+                continue
             when = "overlap in time" if gap == 0 else f"are planned {gap} days apart"
             explanation = (f"{a.label()} and {b.label()} share {shared_m:,.0f} m of "
                            f"{_road_names(shared_ids, names)} and {when}. {advice}")
@@ -231,7 +242,7 @@ class CoordinationEngine:
                     allowed = relaid[s] + relativedelta(months=self.p.moratorium_months)
                     if proj.start < allowed:
                         hits.append((s, relaid[s], allowed))
-            if not hits:
+            if not hits or (RecommendationKind.MORATORIUM_VIOLATION, pid, None) in decided:
                 continue
             latest_allowed = max(h[2] for h in hits)
             days_early = (latest_allowed - proj.start).days

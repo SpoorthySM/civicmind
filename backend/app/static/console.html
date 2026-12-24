@@ -6,50 +6,116 @@
 <title>CivicMind · Coordination console</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-  :root { --ink:#1d2433; --muted:#667085; --line:#e4e7ec; --bg:#f7f8fa; --joint:#e8590c; --seq:#7048e8; --mor:#c92a2a; --ok:#2b8a3e; }
-  * { box-sizing: border-box; }
+  :root {
+    --ink:#1d2433; --muted:#667085; --faint:#98a2b3; --line:#e4e7ec; --bg:#f4f6f8; --card:#fff;
+    --joint:#e8590c; --seq:#7048e8; --mor:#c92a2a; --ok:#2b8a3e; --warn:#b54708;
+    --a:#1864ab; --b:#087f5b; --radius:10px;
+  }
+  * { box-sizing:border-box; }
   body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
-  header { display:flex; align-items:center; gap:16px; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
-  header h1 { font-size:16px; margin:0; }
-  header .who { margin-left:auto; color:var(--muted); }
-  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:6px; padding:6px 12px; cursor:pointer; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 14px; cursor:pointer; color:var(--ink); }
+  button:hover { background:#f9fafb; }
   button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
   button.approve { background:var(--ok); color:#fff; border-color:var(--ok); }
-  button.reject { background:#fff; color:var(--mor); border-color:var(--mor); }
-  button:disabled { opacity:.5; cursor:default; }
-  input, select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  #login { max-width:340px; margin:12vh auto; background:#fff; padding:28px; border:1px solid var(--line); border-radius:10px; }
-  #login h2 { margin:0 0 4px; } #login p { color:var(--muted); margin:0 0 18px; }
-  #login label { display:block; margin:10px 0 4px; font-weight:600; }
-  #login input { width:100%; } #login button { width:100%; margin-top:18px; }
-  .error { color:var(--mor); margin-top:10px; min-height:1.4em; }
+  button.danger { background:var(--mor); color:#fff; border-color:var(--mor); }
+  button.reject { color:var(--mor); border-color:#f1aeb5; }
+  button:disabled { opacity:.45; cursor:default; }
+  input, select, textarea { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+
+  /* sign in */
+  #login { max-width:360px; margin:12vh auto; background:#fff; padding:32px; border:1px solid var(--line); border-radius:14px; box-shadow:0 8px 30px rgba(16,24,40,.06); }
+  #login h2 { margin:0 0 4px; font-size:22px; } #login p { color:var(--muted); margin:0 0 20px; }
+  #login label { display:block; margin:12px 0 4px; font-weight:600; font-size:13px; }
+  #login input { width:100%; } #login button { width:100%; margin-top:20px; padding:10px; }
+  .error { color:var(--mor); margin-top:10px; min-height:1.4em; font-size:13px; }
+
+  /* layout */
   #app { display:none; height:100vh; flex-direction:column; }
-  main { flex:1; display:grid; grid-template-columns:380px 1fr 400px; min-height:0; }
-  #list { overflow:auto; border-right:1px solid var(--line); background:#fff; }
-  .filters { display:flex; gap:6px; flex-wrap:wrap; padding:10px; border-bottom:1px solid var(--line); position:sticky; top:0; background:#fff; z-index:1; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 18px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 8px 0 0; white-space:nowrap; }
+  header .who { margin-left:auto; color:var(--muted); font-size:13px; white-space:nowrap; }
+  .stats { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 18px; background:#fff; border-bottom:1px solid var(--line); }
+  .stat { border:1px solid var(--line); border-radius:var(--radius); padding:10px 14px; }
+  .stat .label { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .stat .value { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.2; margin-top:2px; }
+  .stat .sub { color:var(--muted); font-size:12px; }
+  .stat.pending .value { color:var(--warn); } .stat.approved .value { color:var(--ok); } .stat.rejected .value { color:var(--mor); }
+  .stat.road { background:#f3f8f4; border-color:#cfe8d5; } .stat.road .value { color:var(--ok); }
+  main { flex:1; display:grid; grid-template-columns:400px 1fr 420px; min-height:0; }
+
+  /* list */
+  #list { overflow:auto; border-right:1px solid var(--line); background:var(--bg); }
+  .filters { display:flex; gap:6px; flex-wrap:wrap; padding:12px; position:sticky; top:0; background:var(--bg); z-index:2; border-bottom:1px solid var(--line); }
   .filters .count { width:100%; color:var(--muted); font-size:12px; }
-  .card { padding:10px 12px; border-bottom:1px solid var(--line); cursor:pointer; }
-  .card:hover { background:#f9fafb; } .card.sel { background:#eef2ff; }
-  .card .top { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
-  .score { margin-left:auto; font-weight:700; font-variant-numeric:tabular-nums; }
-  .tag { font-size:11px; font-weight:600; padding:1px 7px; border-radius:10px; color:#fff; }
+  #cards { padding:10px; display:flex; flex-direction:column; gap:8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:11px 12px; cursor:pointer; transition:box-shadow .15s, border-color .15s; }
+  .card:hover { box-shadow:0 2px 10px rgba(16,24,40,.07); }
+  .card.sel { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); }
+  .row { display:flex; align-items:center; gap:8px; }
+  .score { margin-left:auto; font-weight:700; font-size:16px; font-variant-numeric:tabular-nums; }
+  .tag { font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; color:#fff; white-space:nowrap; }
   .tag.joint_execution { background:var(--joint); } .tag.sequence_utility_first { background:var(--seq); } .tag.moratorium_violation { background:var(--mor); }
-  .st { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
-  .card .txt { color:var(--muted); font-size:13px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .pill { font-size:11px; font-weight:600; padding:1px 8px; border-radius:10px; text-transform:capitalize; }
+  .pill.pending { background:#fef0c7; color:var(--warn); } .pill.approved { background:#d3f0da; color:var(--ok); }
+  .pill.rejected { background:#fde2e2; color:var(--mor); } .pill.superseded { background:#eef0f3; color:var(--muted); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 6px; }
+  .chip { font-size:12px; border:1px solid var(--line); border-left:4px solid var(--a); border-radius:6px; padding:2px 8px; background:#fafbfc; white-space:nowrap; }
+  .chip.b { border-left-color:var(--b); }
+  .chip b { font-weight:700; }
+  .meta { color:var(--muted); font-size:12px; }
+  .empty { color:var(--muted); text-align:center; padding:40px 12px; }
+
+  /* map */
   #map { min-height:0; }
-  #detail { overflow:auto; border-left:1px solid var(--line); background:#fff; padding:16px; }
-  #detail h3 { margin:0 0 6px; font-size:15px; }
-  #detail .muted { color:var(--muted); }
-  .bar { display:grid; grid-template-columns:110px 1fr 46px; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
-  .bar .track { height:8px; background:#eef0f3; border-radius:4px; overflow:hidden; } .bar .fill { height:100%; background:var(--ink); }
-  .proj { border:1px solid var(--line); border-left-width:5px; border-radius:8px; padding:8px 10px; margin:8px 0; font-size:13px; }
-  .proj.a { border-left-color:#1864ab; } .proj.b { border-left-color:#087f5b; }
-  .maphint { font-size:12px; color:var(--muted); margin:4px 0 14px; }
-  .maphint i { display:inline-block; width:16px; height:4px; vertical-align:middle; margin:0 4px 0 8px; }
-  .decision { font-size:13px; padding:6px 0; border-top:1px dashed var(--line); }
-  .actions { display:flex; gap:8px; margin-top:12px; }
   .legend { position:absolute; right:10px; bottom:22px; z-index:500; background:#fff; padding:8px 10px; border-radius:8px; border:1px solid var(--line); font-size:12px; }
-  .legend i { display:inline-block; width:18px; height:4px; margin-right:6px; vertical-align:middle; }
+  .legend i { display:inline-block; width:18px; height:4px; margin-right:6px; vertical-align:middle; border-radius:2px; }
+  .selkey { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font-size:12.5px; box-shadow:0 4px 16px rgba(16,24,40,.12); min-width:220px; }
+  .selkey .k { display:flex; align-items:center; gap:8px; margin:3px 0; }
+  .selkey i { display:inline-block; width:22px; height:6px; border-radius:3px; flex:none; }
+  .leaflet-tooltip.dept { color:#fff; border:0; font-weight:600; font-size:12px; padding:3px 8px; border-radius:6px; box-shadow:0 2px 6px rgba(0,0,0,.25); }
+  .leaflet-tooltip.dept.a { background:var(--a); } .leaflet-tooltip.dept.b { background:var(--b); }
+  .leaflet-tooltip-left.dept.a::before { border-left-color:var(--a); } .leaflet-tooltip-right.dept.a::before { border-right-color:var(--a); }
+  .leaflet-tooltip-left.dept.b::before { border-left-color:var(--b); } .leaflet-tooltip-right.dept.b::before { border-right-color:var(--b); }
+
+  /* details */
+  #detail { overflow:auto; border-left:1px solid var(--line); background:#fff; padding:18px; }
+  #detail h3 { margin:18px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  #detail .lead { font-size:14.5px; margin:10px 0 0; }
+  .muted { color:var(--muted); }
+  .bar { display:grid; grid-template-columns:110px 1fr 50px; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
+  .bar .track { height:8px; background:#eef0f3; border-radius:4px; overflow:hidden; } .bar .fill { height:100%; background:var(--ink); border-radius:4px; }
+  .proj { border:1px solid var(--line); border-left:5px solid var(--a); border-radius:8px; padding:8px 10px; margin:8px 0; font-size:13px; }
+  .proj.b { border-left-color:var(--b); }
+  .decision { font-size:13px; padding:8px 0; border-top:1px dashed var(--line); }
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  .actions button { padding:9px 16px; }
+
+  /* timeline */
+  .tl { position:relative; margin:6px 0 2px; }
+  .tl-row { display:grid; grid-template-columns:72px 1fr; align-items:center; gap:8px; height:26px; }
+  .tl-name { font-size:12px; font-weight:600; }
+  .tl-track { position:relative; height:14px; background:#f1f3f5; border-radius:7px; }
+  .tl-bar { position:absolute; top:0; height:14px; border-radius:7px; }
+  .tl-band { position:absolute; top:-4px; bottom:-4px; background:rgba(232,89,12,.18); border-left:2px solid var(--joint); border-right:2px solid var(--joint); }
+  .tl-band.gap { background:repeating-linear-gradient(45deg, rgba(102,112,133,.12) 0 6px, transparent 6px 12px); border-color:var(--faint); }
+  .tl-band.mor { background:repeating-linear-gradient(45deg, rgba(201,42,42,.16) 0 6px, transparent 6px 12px); border:0; border-right:2px solid var(--mor); }
+  .tl-overlay { position:absolute; left:80px; right:0; top:0; bottom:0; pointer-events:none; }
+  .tl-axis { display:flex; justify-content:space-between; margin-left:80px; font-size:11px; color:var(--muted); }
+  .tl-note { font-size:12px; color:var(--muted); margin-top:4px; }
+
+  /* dialog + toasts */
+  .backdrop { position:fixed; inset:0; background:rgba(16,24,40,.45); display:flex; align-items:center; justify-content:center; z-index:2000; }
+  .dialog { background:#fff; border-radius:14px; width:min(460px, 92vw); padding:22px; box-shadow:0 20px 50px rgba(16,24,40,.3); }
+  .dialog h4 { margin:0 0 6px; font-size:17px; }
+  .dialog p { margin:0 0 12px; color:var(--muted); }
+  .dialog textarea { width:100%; min-height:90px; resize:vertical; }
+  .dialog .hint { font-size:12px; color:var(--muted); margin-top:6px; }
+  .dialog .buttons { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+  #toasts { position:fixed; right:18px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:3000; }
+  .toast { background:var(--ink); color:#fff; padding:10px 14px; border-radius:10px; box-shadow:0 8px 24px rgba(16,24,40,.25); font-size:13.5px; max-width:380px; animation:pop .18s ease-out; }
+  .toast.ok { background:var(--ok); } .toast.err { background:var(--mor); }
+  @keyframes pop { from { transform:translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
+  @media (prefers-reduced-motion: reduce) { .toast { animation:none; } .card { transition:none; } }
 </style>
 </head>
 <body>
@@ -66,12 +132,18 @@
 <div id="app">
   <header>
     <h1>CivicMind · Coordination console</h1>
-    <input id="scenario" placeholder="Scenario (blank = all)" value="S001" size="16" title="Scenario id">
+    <input id="scenario" placeholder="Scenario (blank = all)" value="S001" size="14" title="Scenario id">
     <button id="reload">Reload</button>
     <button id="runBtn" class="primary" style="display:none">Run engine</button>
     <span class="who" id="who"></span>
     <button id="logout">Sign out</button>
   </header>
+  <section class="stats">
+    <div class="stat pending"><div class="label">Awaiting decision</div><div class="value" id="sPending">–</div><div class="sub" id="sPendingSub"></div></div>
+    <div class="stat approved"><div class="label">Approved</div><div class="value" id="sApproved">–</div><div class="sub">by every department involved</div></div>
+    <div class="stat rejected"><div class="label">Rejected</div><div class="value" id="sRejected">–</div><div class="sub">with a recorded reason</div></div>
+    <div class="stat road"><div class="label">Road opened once, not twice</div><div class="value" id="sRoad">–</div><div class="sub" id="sRoadSub">from approved coordination</div></div>
+  </section>
   <main>
     <section id="list">
       <div class="filters">
@@ -90,17 +162,22 @@
         <div><i style="background:var(--seq)"></i>Swap order (resurfacing first)</div>
         <div><i style="background:var(--mor)"></i>Moratorium</div></div>
     </section>
-    <aside id="detail"><p class="muted">Select a recommendation from the list or the map.</p></aside>
+    <aside id="detail"><p class="empty">Select a recommendation from the list or the map.</p></aside>
   </main>
 </div>
+<div id="toasts" aria-live="polite"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 // The access token is kept in memory only: closing or reloading the page signs you out.
-let token = null, me = null, map = null, tiles = null, layer = null, highlight = null, items = [], selected = null;
-const ROUTE_A = '#1864ab', ROUTE_B = '#087f5b';
+let token = null, me = null, deptCode = null;
+let map = null, tiles = null, layer = null, highlight = null, selKey = null;
+let items = [], selected = null;
 const COLORS = { joint_execution: '#e8590c', sequence_utility_first: '#7048e8', moratorium_violation: '#c92a2a' };
 const LABELS = { joint_execution: 'Dig once together', sequence_utility_first: 'Swap order', moratorium_violation: 'Moratorium' };
+const WORK = { water_pipeline: 'water pipeline', sewer_line: 'sewer line', storm_drain: 'storm drain', power_cable: 'power cable',
+  telecom_cable: 'telecom cable', road_resurfacing: 'road resurfacing', sanitation: 'sanitation', traffic_infra: 'traffic signage' };
+const ROUTE_A = '#1864ab', ROUTE_B = '#087f5b';
 const $ = id => document.getElementById(id);
 
 function el(tag, attrs = {}, ...children) {
@@ -111,12 +188,45 @@ function el(tag, attrs = {}, ...children) {
   for (const c of children) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
   return n;
 }
+const km = m => m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m';
+const fmtDate = s => new Date(s + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const days = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+const projLabel = p => `${p.department} · ${WORK[p.work_type] || p.work_type}`;
 
+// ---------------------------------------------------------------- toasts and dialogs
+function toast(message, kind = '') {
+  const t = el('div', { class: 'toast ' + kind, role: 'status' }, message);
+  $('toasts').append(t);
+  setTimeout(() => t.remove(), 4500);
+}
+
+function dialog({ title, message, confirmLabel, confirmClass = 'primary', reasonLabel = null, reasonRequired = false }) {
+  return new Promise(resolve => {
+    let area = null;
+    const close = value => { back.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
+    const confirm = el('button', { class: confirmClass, type: 'button' }, confirmLabel);
+    const onKey = e => { if (e.key === 'Escape') close(null); };
+    const box = el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, el('h4', {}, title), el('p', {}, message));
+    if (reasonLabel !== null) {
+      area = el('textarea', { placeholder: reasonLabel, 'aria-label': reasonLabel });
+      box.append(area, el('div', { class: 'hint' }, reasonRequired ? 'Required. It is stored in the audit log with your name.' : 'Optional. Stored in the audit log.'));
+      if (reasonRequired) { confirm.disabled = true; area.addEventListener('input', () => { confirm.disabled = !area.value.trim(); }); }
+    }
+    confirm.onclick = () => close({ note: area ? area.value.trim() : null });
+    box.append(el('div', { class: 'buttons' }, el('button', { type: 'button', onclick: () => close(null) }, 'Cancel'), confirm));
+    const back = el('div', { class: 'backdrop', onclick: e => { if (e.target === back) close(null); } }, box);
+    document.body.append(back);
+    document.addEventListener('keydown', onKey);
+    (area || confirm).focus();
+  });
+}
+
+// ---------------------------------------------------------------- API
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + token } });
   if (res.status === 401) { signOut(); throw new Error('Session expired: please sign in again'); }
   const body = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
-  if (!res.ok) throw new Error(body?.detail ? (typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)) : res.statusText);
+  if (!res.ok) throw new Error(body?.detail ? (typeof body.detail === 'string' ? body.detail : 'The request was not accepted') : res.statusText);
   return body;
 }
 
@@ -128,6 +238,7 @@ $('login').addEventListener('submit', async e => {
   token = (await res.json()).access_token; $('password').value = '';
   me = await api('/auth/me');
   if (me.role === 'citizen') { $('loginError').textContent = 'This console is for department staff.'; token = null; return; }
+  if (me.department_id) deptCode = (await api('/departments')).find(x => x.id === me.department_id)?.code;
   $('login').style.display = 'none'; $('app').style.display = 'flex';
   $('who').textContent = `${me.full_name} · ${me.role.replace('_', ' ')}`;
   $('runBtn').style.display = ['dept_admin', 'system_admin'].includes(me.role) ? '' : 'none';
@@ -140,68 +251,43 @@ $('reload').onclick = () => load();
 for (const id of ['fKind', 'fStatus', 'fScore']) $(id).onchange = () => load();
 
 $('runBtn').onclick = async () => {
+  const ok = await dialog({ title: 'Run the coordination engine?',
+    message: 'It re-reads every submitted project, snaps the routes to the road network and refreshes pending recommendations. Decisions already taken are kept.',
+    confirmLabel: 'Run engine' });
+  if (!ok) return;
   $('runBtn').disabled = true; $('runBtn').textContent = 'Running…';
   try {
     const run = await api('/coordination/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scenario_id: $('scenario').value.trim() || null }) });
-    alert(`Run ${run.id} finished: ${run.counts.recommendations} recommendations (${run.counts.superseded} older pending ones replaced).`);
+    toast(`Run ${run.id} finished: ${run.counts.recommendations} recommendations`, 'ok');
     await load();
-  } catch (err) { alert(err.message); }
+  } catch (err) { toast(err.message, 'err'); }
   $('runBtn').disabled = false; $('runBtn').textContent = 'Run engine';
 };
 
+// ---------------------------------------------------------------- map
 function initMap() {
   if (map) return;
   map = L.map('map', { preferCanvas: true }).setView([17.4126, 78.4482], 14);
   tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  selKey = L.control({ position: 'topright' });
+  selKey.onAdd = () => { const d = L.DomUtil.create('div', 'selkey'); d.style.display = 'none'; return d; };
+  selKey.addTo(map);
 }
 
-function query(extra = {}) {
-  const p = new URLSearchParams();
-  const sc = $('scenario').value.trim(); if (sc) p.set('scenario_id', sc);
-  if ($('fScore').value !== '0') p.set('min_score', $('fScore').value);
-  for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
-  return p.toString();
-}
-
-async function load() {
-  try {
-    const list = await api('/coordination/recommendations?' + query({ kind: $('fKind').value, status: $('fStatus').value, limit: 500 }));
-    items = list.items;
-    $('count').textContent = list.run_id ? `${list.total} recommendations · engine run ${list.run_id}` : 'No engine run yet';
-    renderCards();
-    const geo = await api('/coordination/recommendations/map?' + query());
-    const shown = new Set(items.map(i => i.id));
-    if (layer) layer.remove();
-    if (highlight) { highlight.remove(); highlight = null; }
-    if (tiles) tiles.setOpacity(1);
-    layer = L.geoJSON(geo, {
-      filter: f => shown.has(f.properties.id),
-      style: f => ({ color: COLORS[f.properties.kind], weight: 3 + f.properties.score / 25, opacity: .85 }),
-      onEachFeature: (f, l) => l.on('click', () => select(f.properties.id)),
-    }).addTo(map);
-    if (layer.getLayers().length) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
-  } catch (err) { $('count').textContent = err.message; }
-}
-
-function renderCards() {
-  const box = $('cards'); box.replaceChildren();
-  for (const r of items) {
-    box.append(el('div', { class: 'card' + (selected === r.id ? ' sel' : ''), onclick: () => select(r.id) },
-      el('div', { class: 'top' }, el('span', { class: 'tag ' + r.kind }, LABELS[r.kind]), el('span', { class: 'st' }, r.status),
-        el('span', { class: 'score' }, r.score.toFixed(0))),
-      el('div', { class: 'txt' }, r.explanation)));
-  }
+function clearSelection() {
+  if (highlight) { highlight.remove(); highlight = null; }
+  if (tiles) tiles.setOpacity(1);
+  if (selKey) selKey.getContainer().style.display = 'none';
 }
 
 function showOnMap(r) {
   if (highlight) highlight.remove();
-  if (layer) layer.setStyle(f => ({ opacity: f.properties.id === r.id ? 0 : .12 }));   // fade the others
-  if (tiles) tiles.setOpacity(.6);                                                     // and the street map
+  if (layer) layer.setStyle(f => ({ opacity: f.properties.id === r.id ? 0 : .12 }));
+  if (tiles) tiles.setOpacity(.6);
   const g = r.geometry || {};
   highlight = L.featureGroup();
-  // each line gets a white outline underneath so it stands out from the map
   const add = (geom, color, weight) => {
     if (!geom) return;
     L.geoJSON(geom, { style: { color: '#fff', weight: weight + 4, opacity: .95, lineCap: 'round' } }).addTo(highlight);
@@ -210,20 +296,135 @@ function showOnMap(r) {
   add(g.project_a, ROUTE_A, 6);
   add(g.project_b, ROUTE_B, 6);
   add(g.shared, COLORS[r.kind], 11);
+  // name tags pinned to an end of each route (the server picks the two ends farthest apart);
+  // the western tag points left and the eastern one right, so they never overlap
+  const tag = (pt, text, cls, dir) => {
+    if (!pt) return;
+    L.circleMarker([pt[1], pt[0]], { radius: 4, color: '#fff', weight: 2, fillColor: cls === 'a' ? ROUTE_A : ROUTE_B, fillOpacity: 1 })
+      .bindTooltip(text, { permanent: true, direction: dir, offset: dir === 'left' ? [-8, 0] : [8, 0], className: 'dept ' + cls })
+      .addTo(highlight);
+  };
+  const aWest = !g.label_b || !g.label_a || g.label_a[0] <= g.label_b[0];
+  tag(g.label_a, projLabel(r.project_a), 'a', aWest ? 'left' : 'right');
+  if (r.project_b) tag(g.label_b, projLabel(r.project_b), 'b', aWest ? 'right' : 'left');
   highlight.addTo(map);
-  if (highlight.getLayers().length) map.fitBounds(highlight.getBounds(), { padding: [40, 40], maxZoom: 17 });
+  if (highlight.getLayers().length) map.fitBounds(highlight.getBounds(), { padding: [60, 60], maxZoom: 17 });
+
+  const key = selKey.getContainer(); key.replaceChildren(); key.style.display = '';
+  const line = (color, text, h = 6) => el('div', { class: 'k' }, el('i', { style: `background:${color};height:${h}px` }), text);
+  key.append(line(ROUTE_A, `${projLabel(r.project_a)} (${r.project_a.reference})`));
+  if (r.project_b) key.append(line(ROUTE_B, `${projLabel(r.project_b)} (${r.project_b.reference})`));
+  key.append(line(COLORS[r.kind], r.kind === 'moratorium_violation' ? `Recently relaid road: ${km(r.shared_length_m)}`
+                                                                     : `Shared road: ${km(r.shared_length_m)}`, 9));
 }
 
-async function select(id) {
+// ---------------------------------------------------------------- data
+function query(extra = {}) {
+  const p = new URLSearchParams();
+  const sc = $('scenario').value.trim(); if (sc) p.set('scenario_id', sc);
+  if ($('fScore').value !== '0') p.set('min_score', $('fScore').value);
+  for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
+  return p.toString();
+}
+
+async function loadSummary() {
+  const sc = $('scenario').value.trim();
+  const s = await api('/coordination/summary' + (sc ? '?scenario_id=' + encodeURIComponent(sc) : ''));
+  $('sPending').textContent = s.pending; $('sApproved').textContent = s.approved; $('sRejected').textContent = s.rejected;
+  $('sPendingSub').textContent = s.pending_shared_m ? `${km(s.pending_shared_m)} of shared road under review` : 'nothing waiting';
+  $('sRoad').textContent = km(s.approved_shared_m);
+  $('sRoadSub').textContent = s.approved ? 'from approved coordination' : 'approve a recommendation to start';
+}
+
+async function load() {
+  try {
+    clearSelection();
+    await loadSummary();
+    const list = await api('/coordination/recommendations?' + query({ kind: $('fKind').value, status: $('fStatus').value, limit: 500 }));
+    items = list.items;
+    $('count').textContent = list.run_id ? `${list.total} shown · latest engine run ${list.run_id}` : 'No engine run yet: click Run engine';
+    renderCards();
+    const geo = await api('/coordination/recommendations/map?' + query({ status: $('fStatus').value }));
+    const shown = new Set(items.map(i => i.id));
+    if (layer) layer.remove();
+    layer = L.geoJSON(geo, {
+      filter: f => shown.has(f.properties.id),
+      style: f => ({ color: COLORS[f.properties.kind], weight: 3 + f.properties.score / 25, opacity: .85 }),
+      onEachFeature: (f, l) => l.on('click', () => select(f.properties.id)),
+    }).addTo(map);
+    if (layer.getLayers().length) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function cardMeta(r) {
+  if (r.kind === 'moratorium_violation') {
+    const d = r.breakdown?.days_before_moratorium_ends;
+    return `${km(r.shared_length_m)} of recently relaid road · starts ${d} days before the moratorium ends`;
+  }
+  return `${km(r.shared_length_m)} shared · ${r.gap_days === 0 ? 'dates overlap' : r.gap_days + ' days apart'}`;
+}
+
+function renderCards() {
+  const box = $('cards'); box.replaceChildren();
+  if (!items.length) { box.append(el('div', { class: 'empty' }, 'Nothing here with these filters.')); return; }
+  for (const r of items) {
+    const chips = el('div', { class: 'chips' }, el('span', { class: 'chip' }, el('b', {}, r.project_a.department), ' ', WORK[r.project_a.work_type]));
+    if (r.project_b) chips.append(el('span', { class: 'chip b' }, el('b', {}, r.project_b.department), ' ', WORK[r.project_b.work_type]));
+    box.append(el('div', { class: 'card' + (selected === r.id ? ' sel' : ''), tabindex: '0', onclick: () => select(r.id),
+                           onkeydown: e => { if (e.key === 'Enter') select(r.id); } },
+      el('div', { class: 'row' }, el('span', { class: 'tag ' + r.kind }, LABELS[r.kind]),
+        el('span', { class: 'pill ' + r.status }, r.status), el('span', { class: 'score' }, r.score.toFixed(0))),
+      chips, el('div', { class: 'meta' }, cardMeta(r))));
+  }
+}
+
+// ---------------------------------------------------------------- timeline
+function timeline(r) {
+  const a = r.project_a, b = r.project_b;
+  const wrap = el('div', {});
+  let lo = a.planned_start, hi = a.planned_end, morEnd = null;
+  if (b) { lo = b.planned_start < lo ? b.planned_start : lo; hi = b.planned_end > hi ? b.planned_end : hi; }
+  if (r.kind === 'moratorium_violation') {
+    morEnd = (r.breakdown.segments || []).map(s => s.cut_allowed_from).sort().pop();
+    if (morEnd > hi) hi = morEnd;
+  }
+  const span = Math.max(1, days(lo, hi));
+  const pos = d => (100 * days(lo, d) / span).toFixed(2) + '%';
+  const width = (s, e) => (100 * Math.max(1, days(s, e)) / span).toFixed(2) + '%';
+  const tl = el('div', { class: 'tl' });
+  const row = (p, color) => el('div', { class: 'tl-row' }, el('span', { class: 'tl-name', style: `color:${color}` }, p.department),
+    el('div', { class: 'tl-track' }, el('div', { class: 'tl-bar', style: `left:${pos(p.planned_start)};width:${width(p.planned_start, p.planned_end)};background:${color}`,
+                                              title: `${fmtDate(p.planned_start)} → ${fmtDate(p.planned_end)}` })));
+  tl.append(row(a, ROUTE_A));
+  if (b) tl.append(row(b, ROUTE_B));
+  const overlay = el('div', { class: 'tl-overlay' });
+  let note = '';
+  if (b) {
+    const s = a.planned_start > b.planned_start ? a.planned_start : b.planned_start;
+    const e = a.planned_end < b.planned_end ? a.planned_end : b.planned_end;
+    if (s <= e) { overlay.append(el('div', { class: 'tl-band', style: `left:${pos(s)};width:${width(s, e)}` })); const n = days(s, e) + 1; note = `Both on site together for ${n} day${n === 1 ? '' : 's'}: the trench can be opened once.`; }
+    else { const n = days(e, s); overlay.append(el('div', { class: 'tl-band gap', style: `left:${pos(e)};width:${width(e, s)}` })); note = `${n} day${n === 1 ? '' : 's'} between them: small enough to align.`; }
+  } else if (morEnd) {
+    overlay.append(el('div', { class: 'tl-band mor', style: `left:0;width:${pos(morEnd)}` }));
+    note = `Moratorium until ${fmtDate(morEnd)}; the work is planned to start ${fmtDate(a.planned_start)}.`;
+  }
+  tl.append(overlay);
+  wrap.append(tl, el('div', { class: 'tl-axis' }, el('span', {}, fmtDate(lo)), el('span', {}, fmtDate(hi))), el('div', { class: 'tl-note' }, note));
+  return wrap;
+}
+
+// ---------------------------------------------------------------- details
+async function select(id, zoom = true) {
   selected = id; renderCards();
   let r;
-  try { r = await api('/coordination/recommendations/' + id); } catch (err) { $('detail').textContent = err.message; return; }
-  showOnMap(r);
+  try { r = await api('/coordination/recommendations/' + id); } catch (err) { toast(err.message, 'err'); return; }
+  if (zoom) showOnMap(r);
   const d = $('detail'); d.replaceChildren();
-  d.append(el('div', { class: 'top', style: 'display:flex;gap:8px;align-items:center' },
-    el('span', { class: 'tag ' + r.kind }, LABELS[r.kind]), el('span', { class: 'st' }, r.status),
-    el('span', { class: 'score', style: 'margin-left:auto;font-size:20px' }, r.score.toFixed(1))));
-  d.append(el('p', {}, r.explanation));
+  d.append(el('div', { class: 'row' }, el('span', { class: 'tag ' + r.kind }, LABELS[r.kind]), el('span', { class: 'pill ' + r.status }, r.status),
+    el('span', { class: 'score', style: 'font-size:24px' }, r.score.toFixed(1))));
+  d.append(el('p', { class: 'lead' }, r.explanation));
+
+  d.append(el('h3', {}, 'When'), timeline(r));
 
   if (r.kind !== 'moratorium_violation') {
     d.append(el('h3', {}, 'Why this score'));
@@ -233,57 +434,47 @@ async function select(id) {
         el('div', { class: 'track' }, el('div', { class: 'fill', style: `width:${Math.round(v.value * 100)}%` })),
         el('span', { class: 'muted' }, `+${v.points}`)));
     }
-    d.append(el('p', { class: 'muted', style: 'font-size:12px' },
-      `Shared road ${r.shared_length_m.toLocaleString()} m · ${r.gap_days === 0 ? 'dates overlap' : r.gap_days + ' days apart'}`));
   }
 
   d.append(el('h3', {}, 'Projects'));
-  [[r.project_a, 'a'], [r.project_b, 'b']].filter(([p]) => p).forEach(([p, cls]) => {
+  [[r.project_a, ''], [r.project_b, 'b']].filter(([p]) => p).forEach(([p, cls]) => {
     d.append(el('div', { class: 'proj ' + cls }, el('strong', {}, `${p.department} · ${p.reference}`), el('br'),
-      p.title, el('br'), el('span', { class: 'muted' }, `${p.planned_start} → ${p.planned_end}`)));
+      p.title, el('br'), el('span', { class: 'muted' }, `${fmtDate(p.planned_start)} → ${fmtDate(p.planned_end)}`)));
   });
-  d.append(el('p', { class: 'maphint' }, 'On the map:',
-    el('i', { style: `background:${ROUTE_A}` }), r.project_a.department,
-    r.project_b ? el('i', { style: `background:${ROUTE_B}` }) : null, r.project_b ? r.project_b.department : null,
-    el('i', { style: `background:${COLORS[r.kind]};height:7px` }),
-    r.kind === 'moratorium_violation' ? 'recently relaid road' : 'shared road'));
 
   d.append(el('h3', {}, 'Decisions'));
-  d.append(el('p', { class: 'muted', style: 'margin:0 0 4px' }, `Needed from: ${r.required_departments.join(', ')}`));
+  d.append(el('p', { class: 'muted', style: 'margin:0 0 4px' },
+    r.awaiting_departments.length && r.status === 'pending' ? `Waiting for: ${r.awaiting_departments.join(', ')}` : `Needed from: ${r.required_departments.join(', ')}`));
   for (const x of r.decisions) {
-    d.append(el('div', { class: 'decision' }, el('strong', {}, `${x.department}: ${x.decision}`),
-      x.note ? el('div', { class: 'muted' }, x.note) : null,
+    d.append(el('div', { class: 'decision' }, el('span', { class: 'pill ' + (x.decision === 'approve' ? 'approved' : 'rejected') }, x.decision === 'approve' ? 'approved' : 'rejected'),
+      ' ', el('strong', {}, x.department), x.note ? el('div', { class: 'muted' }, '“' + x.note + '”') : null,
       el('div', { class: 'muted', style: 'font-size:12px' }, new Date(x.decided_at).toLocaleString())));
   }
-  if (!r.decisions.length) d.append(el('div', { class: 'muted' }, 'None yet.'));
+  if (!r.decisions.length) d.append(el('div', { class: 'muted' }, 'No decisions yet.'));
 
-  const myDept = me.department_id && (await myDepartmentCode());
-  if (me.role === 'dept_admin' && r.status === 'pending' && r.awaiting_departments.includes(myDept)) {
+  if (me.role === 'dept_admin' && r.status === 'pending' && r.awaiting_departments.includes(deptCode)) {
     d.append(el('div', { class: 'actions' },
-      el('button', { class: 'approve', onclick: () => decide(r.id, 'approve') }, `Approve for ${myDept}`),
-      el('button', { class: 'reject', onclick: () => decide(r.id, 'reject') }, 'Reject')));
+      el('button', { class: 'approve', onclick: () => decide(r, 'approve') }, `Approve for ${deptCode}`),
+      el('button', { class: 'reject', onclick: () => decide(r, 'reject') }, 'Reject')));
   }
 }
 
-let deptCode = null;
-async function myDepartmentCode() {
-  if (deptCode) return deptCode;
-  const depts = await api('/departments');
-  deptCode = depts.find(x => x.id === me.department_id)?.code;
-  return deptCode;
-}
-
-async function decide(id, decision) {
-  let note = null;
-  if (decision === 'reject') {
-    note = prompt('Reason for rejecting (required, recorded in the audit log):');
-    if (!note || !note.trim()) return;
-  } else if (!confirm('Approve this recommendation for your department? This is recorded in the audit log.')) return;
+async function decide(r, decision) {
+  const others = r.awaiting_departments.filter(x => x !== deptCode);
+  const res = decision === 'approve'
+    ? await dialog({ title: `Approve for ${deptCode}?`,
+        message: others.length ? `It becomes approved once ${others.join(', ')} also approve.` : 'Yours is the last approval needed: it becomes approved now.',
+        confirmLabel: 'Approve', confirmClass: 'approve', reasonLabel: 'Note (optional)' })
+    : await dialog({ title: 'Reject this recommendation?', message: 'One rejection closes it for every department.',
+        confirmLabel: 'Reject', confirmClass: 'danger', reasonLabel: 'Why can it not be coordinated?', reasonRequired: true });
+  if (!res) return;
   try {
-    await api(`/coordination/recommendations/${id}/decisions`, { method: 'POST',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision, note }) });
-    await load(); await select(id);
-  } catch (err) { alert(err.message); }
+    const out = await api(`/coordination/recommendations/${r.id}/decisions`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision, note: res.note || null }) });
+    toast(out.status === 'approved' ? 'Approved by every department' : out.status === 'rejected' ? 'Rejected and recorded'
+          : `Approved for ${deptCode}; waiting for ${out.awaiting_departments.join(', ')}`, out.status === 'rejected' ? '' : 'ok');
+    await load(); await select(r.id);
+  } catch (err) { toast(err.message, 'err'); }
 }
 </script>
 </body>

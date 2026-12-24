@@ -144,6 +144,37 @@ def list_runs(db: Session = Depends(get_db), _: User = Depends(staff),
 
 # ---------------------------------------------------------------- recommendations
 
+def _scope(run_id: int | None, scenario_id: str | None):
+    """Which recommendations to show: one run's if asked, otherwise the current ones (everything not
+    superseded: pending from the latest run, plus decisions taken in any run)."""
+    if run_id is not None:
+        return Recommendation.run_id == run_id
+    cond = Recommendation.status != RecommendationStatus.SUPERSEDED
+    if scenario_id:
+        cond = cond & Recommendation.project_a_id.in_(select(Project.id).where(Project.scenario_id == scenario_id))
+    return cond
+
+
+@router.get("/summary")
+def summary(db: Session = Depends(get_db), user: User = Depends(staff), scenario_id: str | None = None) -> dict:
+    """Headline numbers for the console: how many recommendations are in each state, and how much road
+    approved coordination means is opened once instead of twice."""
+    rows = db.execute(
+        select(Recommendation.status, Recommendation.kind, func.count(), func.coalesce(func.sum(
+            Recommendation.shared_length_m), 0.0))
+        .where(_scope(None, scenario_id), _visible(user))
+        .group_by(Recommendation.status, Recommendation.kind)).all()
+    out = {"pending": 0, "approved": 0, "rejected": 0, "approved_shared_m": 0.0, "pending_shared_m": 0.0,
+           "latest_run_id": latest_run_id(db, scenario_id)}
+    for st, kind, n, metres in rows:
+        out[st.value] = out.get(st.value, 0) + n
+        if kind != RecommendationKind.MORATORIUM_VIOLATION and st.value in ("approved", "pending"):
+            out[f"{st.value}_shared_m"] += float(metres)
+    out["approved_shared_m"] = round(out["approved_shared_m"], 1)
+    out["pending_shared_m"] = round(out["pending_shared_m"], 1)
+    return out
+
+
 @router.get("/recommendations")
 def list_recommendations(
     db: Session = Depends(get_db), user: User = Depends(staff),
@@ -152,11 +183,11 @@ def list_recommendations(
     kind: RecommendationKind | None = None, min_score: float = Query(0, ge=0, le=100),
     limit: int = Query(200, le=2000), offset: int = 0,
 ) -> dict:
-    """Recommendations of one run (default: the latest), highest score first."""
-    run_id = run_id or latest_run_id(db, scenario_id)
-    if run_id is None:
+    """Current recommendations (or one run's, with run_id), highest score first."""
+    latest = latest_run_id(db, scenario_id)
+    if latest is None and run_id is None:
         return {"run_id": None, "total": 0, "items": []}
-    q = _load(db).where(Recommendation.run_id == run_id, Recommendation.score >= min_score, _visible(user))
+    q = _load(db).where(_scope(run_id, scenario_id), Recommendation.score >= min_score, _visible(user))
     if status_:
         q = q.where(Recommendation.status == status_)
     if kind:
@@ -165,7 +196,7 @@ def list_recommendations(
     recs = db.scalars(q.order_by(Recommendation.score.desc(), Recommendation.shared_length_m.desc(),
                                  Recommendation.id).limit(limit).offset(offset)).all()
     codes = dict(db.execute(select(Department.id, Department.code)).all())
-    return {"run_id": run_id, "total": total, "items": [_rec_out(db, r, codes) for r in recs]}
+    return {"run_id": run_id or latest, "total": total, "items": [_rec_out(db, r, codes) for r in recs]}
 
 
 @router.get("/recommendations/map")
@@ -175,11 +206,8 @@ def recommendations_map(db: Session = Depends(get_db), user: User = Depends(staf
     """GeoJSON for the map: each recommendation drawn over the road segments it is about."""
     from sqlalchemy import text
 
-    run_id = run_id or latest_run_id(db, scenario_id)
-    if run_id is None:
-        return {"type": "FeatureCollection", "features": []}
     visible_ids = db.scalars(select(Recommendation.id).where(
-        Recommendation.run_id == run_id, Recommendation.score >= min_score, _visible(user))).all()
+        _scope(run_id, scenario_id), Recommendation.score >= min_score, _visible(user))).all()
     if not visible_ids:
         return {"type": "FeatureCollection", "features": []}
     rows = db.execute(text(
@@ -192,7 +220,7 @@ def recommendations_map(db: Session = Depends(get_db), user: User = Depends(staf
         GROUP BY r.id
         """), {"ids": list(visible_ids)}).all()
     import json
-    return {"type": "FeatureCollection", "run_id": run_id, "features": [
+    return {"type": "FeatureCollection", "features": [
         {"type": "Feature", "id": r[0], "geometry": json.loads(r[4]),
          "properties": {"id": r[0], "kind": r[1], "status": r[2], "score": r[3]}} for r in rows]}
 
@@ -211,11 +239,36 @@ def _geometry(db: Session, rec: Recommendation) -> dict:
             "JOIN road_segments s ON s.id = ps.segment_id WHERE ps.project_id = :pid"), {"pid": project_id})
         return json.loads(g) if g else None
 
+    ids = [int(x) for x in rec.shared_segment_ids]
     shared = db.scalar(text(
-        "SELECT ST_AsGeoJSON(ST_Collect(geom), 6) FROM road_segments WHERE id = ANY(:ids)"),
-        {"ids": [int(x) for x in rec.shared_segment_ids]})
+        "SELECT ST_AsGeoJSON(ST_Collect(geom), 6) FROM road_segments WHERE id = ANY(:ids)"), {"ids": ids})
+
+    def route_ends(project_id: int | None) -> list[list[float]]:
+        """Start and end of the line the department drew."""
+        if project_id is None:
+            return []
+        row = db.execute(text(
+            "SELECT ST_X(ST_StartPoint(ST_GeometryN(geom, 1))), ST_Y(ST_StartPoint(ST_GeometryN(geom, 1))), "
+            "ST_X(ST_EndPoint(ST_GeometryN(geom, ST_NumGeometries(geom)))), "
+            "ST_Y(ST_EndPoint(ST_GeometryN(geom, ST_NumGeometries(geom)))) FROM projects WHERE id = :pid"),
+            {"pid": project_id}).one_or_none()
+        if row is None or row[0] is None:
+            return []
+        return [[round(row[0], 6), round(row[1], 6)], [round(row[2], 6), round(row[3], 6)]]
+
+    # Pin each department's name to an end of its own route, choosing the two ends farthest apart,
+    # so the labels never sit on top of each other even when the routes are almost the same.
+    ends_a, ends_b = route_ends(rec.project_a_id), route_ends(rec.project_b_id)
+    label_a = ends_a[0] if ends_a else None
+    label_b = None
+    if ends_a and ends_b:
+        def far(p, q):
+            return ((p[0] - q[0]) * 0.954) ** 2 + (p[1] - q[1]) ** 2   # cos(17.4°) for longitude
+        label_a, label_b = max(((a, b) for a in ends_a for b in ends_b), key=lambda pq: far(*pq))
+
     return {"project_a": route(rec.project_a_id), "project_b": route(rec.project_b_id),
-            "shared": json.loads(shared) if shared else None}
+            "shared": json.loads(shared) if shared else None,
+            "label_a": label_a, "label_b": label_b}
 
 
 @router.get("/recommendations/{rec_id}")
